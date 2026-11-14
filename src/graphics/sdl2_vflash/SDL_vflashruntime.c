@@ -96,12 +96,13 @@ void exit(int status)
 }
 
 // Standard pseudo-random and time helpers for upstream test suites
-static unsigned long s_next_rand = 1;
+// Match newlib's RAND_MAX (0x7fffffff) using a 64-bit LCG.
+static unsigned long long s_next_rand = 1;
 
 int rand(void)
 {
-    s_next_rand = s_next_rand * 1103515245u + 12345u;
-    return (int)((s_next_rand / 65536u) % 32768u);
+    s_next_rand = s_next_rand * 6364136223846793005ULL + 1ULL;
+    return (int)((s_next_rand >> 33) & 0x7fffffffU);
 }
 
 void srand(unsigned int seed)
