@@ -1,8 +1,10 @@
 #include "vflash/input.h"
 
 #define UART0_DATA_REG  (*(volatile uint32_t *)0x90020000)
+#define UART0_IER_REG   (*(volatile uint32_t *)0x90020004)
 #define UART0_LSR_REG   (*(volatile uint32_t *)0x90020014)
 
+#define UART_IER_RDA    (1u << 0)   // Received Data Available
 #define UART_LSR_DR     (1u << 0)   // Data Ready in RX FIFO
 #define UART_LSR_THRE   (1u << 5)   // Transmitter Holding Register Empty
 
@@ -15,6 +17,19 @@ static vflash_input_state_t s_state;
 static uint32_t s_prev_buttons = 0;
 static uint32_t s_async_buttons = 0;
 static uint32_t s_consecutive_misses = 0;
+
+// Button bits of the 6-byte report. V.Dream 2.0 numbers the color buttons
+// differently from the real controller, so learn_color_bit() corrects these.
+enum { COLOR_RED, COLOR_YELLOW, COLOR_GREEN, COLOR_BLUE, COLOR_COUNT };
+#define REPORT_BIT_EXIT    10u
+#define REPORT_COLOR_BITS  0x7C00u
+static const uint32_t s_color_button[COLOR_COUNT] = {
+    VFLASH_BTN_RED, VFLASH_BTN_YELLOW, VFLASH_BTN_GREEN, VFLASH_BTN_BLUE
+};
+static uint32_t s_color_mask[COLOR_COUNT] = { 1u << 12, 1u << 11, 1u << 14, 1u << 13 };
+static uint32_t s_report_bits = 0;      // Buttons in the last 6-byte report
+static int s_color_event = -1;          // Color press event awaiting its report
+static bool s_reports_seen = false;     // The controller sends 6-byte reports
 
 // 9-byte poll request packet: header 0xFF, 0x01, 0x02, followed by 6 packed bytes
 static const uint8_t s_poll_request[9] = {
@@ -36,6 +51,21 @@ static inline int uart_recv_byte(void)
         return -1;
     }
     return (int)(UART0_DATA_REG & 0xFF);
+}
+
+// A color button press arrives as an event naming the color and then as a bit in
+// the next report. When exactly one bit is new, it belongs to that color.
+static void learn_color_bit(uint32_t report_bits)
+{
+    uint32_t added = report_bits & ~s_report_bits & REPORT_COLOR_BITS;
+    if (s_color_event >= 0 && added != 0 && (added & (added - 1u)) == 0) {
+        for (int i = 0; i < COLOR_COUNT; i++) {
+            if (s_color_mask[i] == added) s_color_mask[i] = 0;
+        }
+        s_color_mask[s_color_event] = added;
+    }
+    s_color_event = -1;
+    s_report_bits = report_bits;
 }
 
 // Decode pairs of payload bytes from triples of 6-bit shifted serial bytes.
@@ -61,6 +91,10 @@ static int decode_packet(const uint8_t *src, int src_len, uint8_t *dst, int max_
 
 int vflash_input_init(void)
 {
+    // The interrupt stays masked in the CPU; input is polled. Some emulators
+    // send button reports only once a program has enabled it.
+    UART0_IER_REG |= UART_IER_RDA;
+
     // Drain any stale bytes from UART0 RX FIFO
     for (int i = 0; i < 256; i++) {
         if (uart_recv_byte() < 0) {
@@ -80,6 +114,9 @@ int vflash_input_init(void)
     s_prev_buttons = 0;
     s_async_buttons = 0;
     s_consecutive_misses = 0;
+    s_report_bits = 0;
+    s_color_event = -1;
+    s_reports_seen = false;
 
     return 0;
 }
@@ -112,6 +149,7 @@ void vflash_input_poll(void)
     uint8_t rx_buf[32];
     int rx_count = 0;
     bool got_poll_response = false;
+    bool got_report = false;
 
     // Read available bytes from UART RX FIFO
     uint32_t timeout = 50000;
@@ -177,13 +215,13 @@ void vflash_input_poll(void)
                             int32_t dx = (int32_t)raw_x - RAW_AXIS_CENTER;
                             int32_t val_x = (dx * 18) + ((dx * 73) >> 8);
                             if (val_x > 32767) val_x = 32767;
-                            if (val_x < -32768) val_x = -32768;
+                            if (dx <= -1792) val_x = -32768; // Full deflection
                             s_state.axis_x = (int16_t)val_x;
 
                             int32_t dy = RAW_AXIS_CENTER - (int32_t)raw_y;
                             int32_t val_y = (dy * 18) + ((dy * 73) >> 8);
                             if (val_y > 32767) val_y = 32767;
-                            if (val_y < -32768) val_y = -32768;
+                            if (dy <= -1792) val_y = -32768; // Full deflection
                             s_state.axis_y = (int16_t)val_y;
 
                             if (btn_ok) {
@@ -224,25 +262,32 @@ void vflash_input_poll(void)
                             uint32_t btns = 0;
                             if (raw_btns & (1u << 2))  btns |= VFLASH_BTN_OK;
                             if (raw_btns & (1u << 3))  btns |= VFLASH_BTN_STICK;
-                            if (raw_btns & (1u << 10)) btns |= VFLASH_BTN_EXIT;
-                            if (raw_btns & (1u << 11)) btns |= VFLASH_BTN_YELLOW;
-                            if (raw_btns & (1u << 12)) btns |= VFLASH_BTN_RED;
-                            if (raw_btns & (1u << 13)) btns |= VFLASH_BTN_BLUE;
-                            if (raw_btns & (1u << 14)) btns |= VFLASH_BTN_GREEN;
+
+                            learn_color_bit(raw_btns);
+                            uint32_t color_bits = 0;
+                            for (int c = 0; c < COLOR_COUNT; c++) {
+                                color_bits |= s_color_mask[c];
+                                if (raw_btns & s_color_mask[c]) btns |= s_color_button[c];
+                            }
+                            if (raw_btns & ~color_bits & (1u << REPORT_BIT_EXIT)) {
+                                btns |= VFLASH_BTN_EXIT;
+                            }
 
                             uint32_t mask = VFLASH_BTN_OK | VFLASH_BTN_STICK | VFLASH_BTN_EXIT |
                                             VFLASH_BTN_RED | VFLASH_BTN_YELLOW | VFLASH_BTN_GREEN | VFLASH_BTN_BLUE;
                             s_state.buttons = (s_state.buttons & ~mask) | btns;
                             got_poll_response = true;
+                            got_report = true;
+                            s_reports_seen = true;
                             s_state.connected = true;
                             s_consecutive_misses = 0;
                         } else if (plen == 2) {
                             // 2-byte asynchronous action button packet
                             uint8_t btn_id = decoded[0];
-                            if (btn_id == 1) s_async_buttons |= VFLASH_BTN_RED;
-                            else if (btn_id == 2) s_async_buttons |= VFLASH_BTN_YELLOW;
-                            else if (btn_id == 3) s_async_buttons |= VFLASH_BTN_GREEN;
-                            else if (btn_id == 4) s_async_buttons |= VFLASH_BTN_BLUE;
+                            if (btn_id >= 1 && btn_id <= COLOR_COUNT) {
+                                s_color_event = btn_id - 1;
+                                s_async_buttons |= s_color_button[s_color_event];
+                            }
                         }
                     }
                 }
@@ -270,7 +315,9 @@ void vflash_input_poll(void)
     uint32_t preserved = s_state.buttons & (VFLASH_BTN_OK | VFLASH_BTN_STICK | VFLASH_BTN_EXIT |
                                             VFLASH_BTN_RED | VFLASH_BTN_YELLOW | VFLASH_BTN_GREEN | VFLASH_BTN_BLUE);
     uint32_t cur_buttons = preserved | dir_buttons | s_async_buttons;
-    s_async_buttons = 0; // Consume one-shot triggers
+    // Consume one-shot triggers. When reports follow, hold a press until the next
+    // one takes over, so it does not read as released in between.
+    if (got_report || !s_reports_seen) s_async_buttons = 0;
 
     s_state.buttons = cur_buttons;
     s_state.pressed = cur_buttons & ~s_prev_buttons;

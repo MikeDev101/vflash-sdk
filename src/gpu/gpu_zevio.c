@@ -74,7 +74,8 @@ vflash_gpu_result_t gpu_zevio_fill(vflash_gpu_t *g,vflash_gpu_surface_t *s,int32
     commands[0]=0x96000000;commands[1]=0x82000000;
     commands[2]=0x83000000u|((s->fb.height-1u)<<12)|(s->fb.width-1u);
     commands[3]=0xD3000003;commands[4]=(uint32_t)t<<16|(uint32_t)l;
-    commands[5]=(uint32_t)(b-t)<<16|(uint32_t)(r-l);commands[6]=draw_color(rgb);
+    commands[5]=(uint32_t)(b-t)<<16|(uint32_t)(r-l);
+    commands[6]=(rgb&VFLASH_GPU_FILL_TRANSPARENT)?0x8000u:draw_color(rgb);
     return submit(g,s,7);
 }
 vflash_gpu_result_t gpu_zevio_copy(vflash_gpu_t *g,vflash_gpu_surface_t *s,int32_t sx,int32_t sy,int32_t w,int32_t h,int32_t dx,int32_t dy)

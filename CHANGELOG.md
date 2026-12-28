@@ -2,6 +2,19 @@
 
 All notable changes to the V.Flash SDK are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Sound in V.Dream 2.0**: Voices are now set up the way retail discs do it. V.Dream ignored the old setup, so nothing played and programs waiting for a sound to finish hung.
+- **Transparent pixels in V.Dream 2.0 and newer FlashEm**: Transparent pixels are written as `0x8000` instead of `0x0000`, which those emulators draw as opaque black.
+- **Colour buttons in V.Dream 2.0**: The UART receive interrupt is enabled at start (it stays masked in the CPU), because V.Dream sends button reports only then. Colour buttons are matched to their report bits at run time, since V.Dream numbers them differently from the controller.
+- **Audio ring**: Clearing ahead of the write position no longer wipes queued samples when the ring is nearly full. Mono sound now plays at full volume.
+- **Stick**: Full left and up always report `-32768`; polled replies used to give `-32767`.
+
+### Changed
+- `SDL_VIDEO_RENDER_SW` can be set to `0` (with `SDL_LEAN_AND_MEAN=1`) to leave out SDL2's software renderer.
+- The SDL2 input smoke test expects 8 axis events instead of 50. The higher count came from the stick flickering between `-32767` and `-32768`.
+
 ## [1.0.0-rc.2] - 2026-11-13
 
 > **Validation Status:** **FlashEm-validated, physical hardware unverified.**  

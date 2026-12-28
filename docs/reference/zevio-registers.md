@@ -61,8 +61,13 @@ pixels). Consequently, **both `0x0000` and any word with bit 15 set
 leave the destination pixel untouched, whereas `0x0001..0x7FFF` are drawn
 opaquely when `0x88000000` is active. To draw opaque dark-black sprite pixels in
 `0xC8` without triggering `0x0000` transparency, use a non-zero near-black value
-such as `0x0001` or `0x0421`, and use `0x8000` (or `0x0000`) for transparent
+such as `0x0001` or `0x0421`, and use `0x8000` for transparent
 cutouts.
+
+This describes the FlashEm version the SDK is pinned to. Newer FlashEm (`3af406e`)
+and V.Dream 2.0 draw `0x0000` as opaque black and treat only bit 15 as
+transparent, so `0x0000` must not be used for transparent pixels. The SDK writes
+`0x8000` everywhere (`VFLASH_GPU_FILL_TRANSPARENT`).
 
 ## Modeled alpha-blending validation (`examples/gpu/alpha.c`)
 

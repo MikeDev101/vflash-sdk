@@ -59,7 +59,7 @@ The renderer supports three distinct texture types:
 | Type | Underlying GPU Command | Pixel Format | Behavior |
 | --- | --- | --- | --- |
 | `VFLASH_TEXTURE_OPAQUE` | `0xD2` region copy | `BGR555` | Opaque block copy; preserves all 16 bits; clips against active clip window |
-| `VFLASH_TEXTURE_KEYED` | `0xC8` textured sprite | `BGR555` | Transparent color-key: `0x0000` and bit 15 (`0x8000`) are transparent |
+| `VFLASH_TEXTURE_KEYED` | `0xC8` textured sprite | `BGR555` | Transparent color-key: use `0x8000` (bit 15). `0x0000` is transparent only in the pinned FlashEm; newer emulators draw it as black |
 | `VFLASH_TEXTURE_TRANSLUCENT` | `0xC8` textured sprite | `ABGR4444` | Per-pixel 4-bit alpha blending ($0 = \text{transparent}, 15 = \text{opaque}$) |
 
 Textures are uploaded once via `vflash_renderer_upload_texture` into both $A$ and $B$ surfaces

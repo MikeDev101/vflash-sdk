@@ -233,6 +233,13 @@ static int VFLASH_UpdateTexture(SDL_Renderer *renderer, SDL_Texture *texture,
             SDL_SetError("unsupported format for opaque/keyed upload");
             return -1;
         }
+        if (native_type == VFLASH_TEXTURE_KEYED) {
+            // Black is this driver's color key. The hardware's own key is bit
+            // 15; whether it also skips 0x0000 differs between emulators.
+            for (int i = 0; i < texture->w * texture->h; ++i) {
+                if (dst[i] == 0u) dst[i] = 0x8000u;
+            }
+        }
     }
 
     vflash_gpu_result_t res;
@@ -557,7 +564,7 @@ static int VFLASH_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd
             if (nr->has_target && rdata->current_target &&
                 rdata->current_target->blendMode != SDL_BLENDMODE_NONE) {
                 if (cmd->data.color.a == 0) {
-                    rgb = 0;
+                    rgb = VFLASH_GPU_FILL_TRANSPARENT;
                 } else if (rgb == 0) {
                     rgb = 0x080808u;
                 }
@@ -580,7 +587,7 @@ static int VFLASH_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd
                            (uint32_t)cmd->data.draw.b;
             if (nr->has_target && rdata->current_target &&
                 rdata->current_target->blendMode != SDL_BLENDMODE_NONE) {
-                if (cmd->data.draw.a == 0) rgb = 0;
+                if (cmd->data.draw.a == 0) rgb = VFLASH_GPU_FILL_TRANSPARENT;
                 else if (rgb == 0) rgb = 0x080808u;
             }
             for (size_t i = 0; i < cmd->data.draw.count; ++i) {
@@ -596,7 +603,7 @@ static int VFLASH_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd
                            (uint32_t)cmd->data.draw.b;
             if (nr->has_target && rdata->current_target &&
                 rdata->current_target->blendMode != SDL_BLENDMODE_NONE) {
-                if (cmd->data.draw.a == 0) rgb = 0;
+                if (cmd->data.draw.a == 0) rgb = VFLASH_GPU_FILL_TRANSPARENT;
                 else if (rgb == 0) rgb = 0x080808u;
             }
             for (size_t i = 0; i + 1 < cmd->data.draw.count; ++i) {
@@ -633,7 +640,7 @@ static int VFLASH_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd
                            (uint32_t)cmd->data.draw.b;
             if (nr->has_target && rdata->current_target &&
                 rdata->current_target->blendMode != SDL_BLENDMODE_NONE) {
-                if (cmd->data.draw.a == 0) rgb = 0;
+                if (cmd->data.draw.a == 0) rgb = VFLASH_GPU_FILL_TRANSPARENT;
                 else if (rgb == 0) rgb = 0x080808u;
             }
             for (size_t i = 0; i < cmd->data.draw.count; ++i) {
@@ -762,7 +769,7 @@ static int VFLASH_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd
                 uint32_t rgb = ((uint32_t)col.r << 16) | ((uint32_t)col.g << 8) | (uint32_t)col.b;
                 if (keyed) {
                     if (col.a == 0) {
-                        rgb = 0;
+                        rgb = VFLASH_GPU_FILL_TRANSPARENT;
                     } else if (rgb == 0) {
                         rgb = 0x080808u;
                     }

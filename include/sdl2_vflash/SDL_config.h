@@ -122,6 +122,10 @@ extern void free(void *ptr);
 //
 #define SDL_VIDEO_RENDER_PSP 1
 #define PSP_RenderDriver VFLASH_RenderDriver
+/* A program that only uses the native renderer can build SDL2 with SDL_VIDEO_RENDER_SW=0
+ * (and SDL_LEAN_AND_MEAN=1) to save several hundred KiB. */
+#ifndef SDL_VIDEO_RENDER_SW
 #define SDL_VIDEO_RENDER_SW 1
+#endif
 
 #endif // SDL_config_h_

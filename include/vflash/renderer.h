@@ -14,7 +14,7 @@ extern "C" {
 typedef enum
 {
     VFLASH_TEXTURE_OPAQUE,     // D2 same-surface region copy
-    VFLASH_TEXTURE_KEYED,      // C8 BGR555 color-keyed sprite
+    VFLASH_TEXTURE_KEYED,      // C8 BGR555 color-keyed sprite (0x8000 is transparent)
     VFLASH_TEXTURE_TRANSLUCENT // C8 ABGR4444 translucent sprite
 } vflash_texture_type_t;
 
@@ -437,7 +437,7 @@ vflash_gpu_result_t vflash_renderer_draw_tri_tex(
 
 //
 // Allocate an offscreen render-target texture in the renderer atlas and clear
-// it to transparent/black.
+// it to transparent (black for VFLASH_TEXTURE_OPAQUE).
 //
 // r:      Initialized renderer instance.
 // tex:    Output texture handle for the render target.

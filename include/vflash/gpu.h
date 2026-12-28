@@ -393,6 +393,12 @@ vflash_gpu_result_t vflash_gpu_clip(vflash_gpu_surface_t *surface,
                                     int32_t w, int32_t h);
 
 //
+// Fill color for a transparent BGR555 pixel (bit 15 set). Color-keyed sprites
+// skip it. On the displayed playfield it shows the video background color.
+//
+#define VFLASH_GPU_FILL_TRANSPARENT 0x80000000u
+
+//
 // Fill a clipped rectangle on a GPU surface with a 24-bit RGB color.
 //
 // gpu:     Initialized GPU instance.
@@ -401,7 +407,8 @@ vflash_gpu_result_t vflash_gpu_clip(vflash_gpu_surface_t *surface,
 // y:       Rectangle top Y coordinate.
 // w:       Rectangle width in pixels.
 // h:       Rectangle height in pixels.
-// rgb:     24-bit fill color (0x00RRGGBB).
+// rgb:     24-bit fill color (0x00RRGGBB), or VFLASH_GPU_FILL_TRANSPARENT
+//          (Zevio backend only).
 //
 // Returns VFLASH_GPU_OK on success, or an error code.
 //

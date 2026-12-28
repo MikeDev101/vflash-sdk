@@ -6,8 +6,23 @@
 #define SOUND_REG(offset) (*(volatile uint32_t *)(uintptr_t)(SOUND_BASE + (offset)))
 #define VOICE_REG(v, offset) SOUND_REG(((uint32_t)(v) << 6) + (offset))
 
-#define VFLASH_AUDIO_RING_SAMPLES 16384u
+// The voices run in the mode the boot ROM streams CD audio with: 16-bit signed
+// PCM, looping, one sample per 44100 Hz output frame, one voice per side. It is
+// the only streaming setup known from retail software, and the only one V.Dream
+// plays. Other sample rates are resampled as they are written to the ring.
+#define VFLASH_AUDIO_HW_RATE      44100u
+#define VFLASH_AUDIO_VOICE_MODE   0x10u
+#define VFLASH_AUDIO_VOICE_STEP   0x1000u
+#define VFLASH_AUDIO_VOICE_LEFT   0x00FFu
+#define VFLASH_AUDIO_VOICE_RIGHT  0xFF00u
+#define VFLASH_AUDIO_VOICES       0x03u
+
+// Ring sizes and indices are in 44100 Hz samples, about 743 ms in total.
+#define VFLASH_AUDIO_RING_SAMPLES 32768u
 #define VFLASH_AUDIO_RING_MASK    (VFLASH_AUDIO_RING_SAMPLES - 1u)
+// Silence kept after the write cursor, so underruns do not replay old audio.
+#define VFLASH_AUDIO_SILENCE      512u
+#define VFLASH_AUDIO_MAX_QUEUED   (VFLASH_AUDIO_RING_SAMPLES - VFLASH_AUDIO_SILENCE - 128u)
 
 // Static DMA ring buffers in SDRAM
 static int16_t s_ring_left[VFLASH_AUDIO_RING_SAMPLES] __attribute__((aligned(64)));
@@ -18,7 +33,6 @@ static bool s_paused = false;
 static bool s_hardware_started = false;
 static uint32_t s_prebuffer_threshold = 2048;
 static uint8_t s_channels = 2;
-static uint32_t s_sample_rate = 44100;
 static uint32_t s_start_addr = 0;
 static uint32_t s_end_addr = 0;
 
@@ -26,7 +40,13 @@ static uint32_t s_write_idx = 0;
 static uint32_t s_last_hw_idx = 0;
 static uint32_t s_queued_samples = 0;
 
-static uint32_t s_samples_played = 0;
+// Resampler: source frames advanced per ring sample (Q16), the position between
+// the last two source frames, and the last source frame of each channel.
+static uint32_t s_resample_step = 65536u;
+static uint32_t s_resample_phase = 0;
+static int32_t s_resample_prev[2] = { 0, 0 };
+
+static uint64_t s_hw_samples_played = 0;
 static uint32_t s_samples_written = 0;
 static uint32_t s_underrun_count = 0;
 static bool s_in_underrun = false;
@@ -56,6 +76,44 @@ static void clean_ring_range(uint32_t start_idx, uint32_t sample_count)
     }
 }
 
+static uint32_t hw_to_source_frames(uint32_t hw_samples)
+{
+    return (uint32_t)(((uint64_t)hw_samples * s_resample_step) >> 16);
+}
+
+static void configure_voice(uint32_t v, const int16_t *ring, uint32_t volume)
+{
+    uint32_t base = (uint32_t)(uintptr_t)ring;
+    VOICE_REG(v, 0x00) = base + (s_last_hw_idx << 1);
+    VOICE_REG(v, 0x04) = base + ((VFLASH_AUDIO_RING_SAMPLES - 1u) << 1); // Last sample, inclusive
+    VOICE_REG(v, 0x08) = base; // Loop address
+    VOICE_REG(v, 0x0C) = VFLASH_AUDIO_VOICE_MODE;
+    VOICE_REG(v, 0x10) = VFLASH_AUDIO_VOICE_STEP;
+    VOICE_REG(v, 0x14) = 0xFFFFFFFFu;
+    VOICE_REG(v, 0x18) = 0xFFFF0000u;
+    VOICE_REG(v, 0x1C) = 0xFFFFFFFFu;
+    VOICE_REG(v, 0x20) = volume;
+    VOICE_REG(v, 0x24) = 0;
+}
+
+// The threshold is in source frames; at low sample rates half a ring is enough.
+static bool prebuffer_ready(void)
+{
+    return hw_to_source_frames(s_queued_samples) >= s_prebuffer_threshold ||
+           s_queued_samples >= VFLASH_AUDIO_RING_SAMPLES / 2u;
+}
+
+// Key on both voices at the ring's read position. Mono plays the left ring on
+// both sides.
+static void start_hardware_voices(void)
+{
+    configure_voice(0, s_ring_left, VFLASH_AUDIO_VOICE_LEFT);
+    configure_voice(1, (s_channels == 2) ? s_ring_right : s_ring_left,
+                    VFLASH_AUDIO_VOICE_RIGHT);
+    SOUND_REG(0x1010) = VFLASH_AUDIO_VOICES;
+    s_hardware_started = true;
+}
+
 static void reset_hardware_voices(void)
 {
     // Key-off all voices
@@ -76,9 +134,8 @@ static void reset_hardware_voices(void)
         VOICE_REG(v, 0x24) = 0;
     }
 
-    // Set Master Volume to Maximum (0x7FFF / 0x7FFF)
-    SOUND_REG(0x1188) = 0x7FFFu;
-    SOUND_REG(0x118A) = 0x7FFFu;
+    // Set Master Volume to Maximum (left and right halves)
+    SOUND_REG(0x1188) = 0x7FFF7FFFu;
     SOUND_REG(0x1184) = 0xFFFFFFFFu;
 }
 
@@ -97,7 +154,11 @@ bool vflash_audio_init(const vflash_audio_config_t *config)
     if (config->sample_rate < 4000 || config->sample_rate > 48000) return false;
 
     s_channels = config->channels;
-    s_sample_rate = config->sample_rate;
+    s_resample_step = (config->sample_rate << 16) / VFLASH_AUDIO_HW_RATE;
+    s_resample_phase = 0;
+    s_resample_prev[0] = 0;
+    s_resample_prev[1] = 0;
+
     s_prebuffer_threshold = (config->buffer_samples > 0) ? config->buffer_samples : 4096u;
     if (s_prebuffer_threshold < 1024u) s_prebuffer_threshold = 1024u;
     if (s_prebuffer_threshold > 8192u) s_prebuffer_threshold = 8192u;
@@ -114,48 +175,10 @@ bool vflash_audio_init(const vflash_audio_config_t *config)
     s_start_addr = (uint32_t)(uintptr_t)s_ring_left;
     s_end_addr = s_start_addr + (VFLASH_AUDIO_RING_SAMPLES << 1);
 
-    // Frequency step calculation:
-    // When VOICE_REG(v, 0x0C) has bit 2 set (0x1F4), the hardware voice base rate is 22050 Hz.
-    // Step value 4096 (1<<12) corresponds to unity rate (1.0x pitch multiplier).
-    // For 22050 Hz playback: step = 4096.
-    // For arbitrary rates: (sample_rate * 4096) / 22050, clamped to max hardware step 8191 (0x1FFF).
-    uint32_t step = (s_sample_rate == 22050u) ? 4096u : ((s_sample_rate * 4096u) / 22050u);
-    if (step == 0) step = 1;
-    if (step > 8191) step = 8191;
-
-    // Configure Voice 0 (Left channel or Centered Mono)
-    VOICE_REG(0, 0x00) = s_start_addr;
-    VOICE_REG(0, 0x04) = s_end_addr;
-    VOICE_REG(0, 0x08) = s_start_addr; // Loop address
-    VOICE_REG(0, 0x0C) = 0x1F4u;       // 16-bit signed PCM, looping enabled
-    VOICE_REG(0, 0x10) = step;
-    VOICE_REG(0, 0x14) = 0xFFFFFFFFu;
-    VOICE_REG(0, 0x18) = 0xFFFFFFFFu;
-    VOICE_REG(0, 0x1C) = 0xFFFFFFFFu;
-    VOICE_REG(0, 0x20) = (s_channels == 1) ? 0x7F7Fu : 0x007Fu; // Mono centered vs Left only
-    VOICE_REG(0, 0x24) = 0;
-
-    // Configure Voice 1 (Right channel for Stereo)
-    if (s_channels == 2) {
-        uint32_t right_start = (uint32_t)(uintptr_t)s_ring_right;
-        uint32_t right_end = right_start + (VFLASH_AUDIO_RING_SAMPLES << 1);
-
-        VOICE_REG(1, 0x00) = right_start;
-        VOICE_REG(1, 0x04) = right_end;
-        VOICE_REG(1, 0x08) = right_start;
-        VOICE_REG(1, 0x0C) = 0x1F4u;   // 16-bit signed PCM, looping enabled
-        VOICE_REG(1, 0x10) = step;
-        VOICE_REG(1, 0x14) = 0xFFFFFFFFu;
-        VOICE_REG(1, 0x18) = 0xFFFFFFFFu;
-        VOICE_REG(1, 0x1C) = 0xFFFFFFFFu;
-        VOICE_REG(1, 0x20) = 0x7F00u; // Right channel only
-        VOICE_REG(1, 0x24) = 0;
-    }
-
     s_write_idx = 0;
     s_last_hw_idx = 0;
     s_queued_samples = 0;
-    s_samples_played = 0;
+    s_hw_samples_played = 0;
     s_samples_written = 0;
     s_underrun_count = 0;
     s_in_underrun = false;
@@ -183,7 +206,7 @@ void vflash_audio_update(void)
                         (VFLASH_AUDIO_RING_SAMPLES - s_last_hw_idx + hw_idx);
 
     if (consumed > 0) {
-        s_samples_played += consumed;
+        s_hw_samples_played += consumed;
 
         // Zero out consumed buffer space so underruns play silence
         uint32_t idx = s_last_hw_idx;
@@ -203,37 +226,42 @@ void vflash_audio_update(void)
                 s_in_underrun = true;
             }
             // All previously queued valid audio has now been consumed (zero valid samples
-            // remain in the ring). Keep hardware voice running and place 512 silence samples
-            // ahead of hw_idx while setting s_queued_samples = 512u so the ring invariant
+            // remain in the ring). Keep the voices running and place silence ahead of hw_idx,
+            // counted in s_queued_samples so the ring invariant
             // ((s_last_hw_idx + s_queued_samples) & MASK == s_write_idx) holds strictly.
-            s_write_idx = (hw_idx + 512u) & VFLASH_AUDIO_RING_MASK;
-            s_queued_samples = 512u;
-            for (uint32_t k = 0; k < 512u; ++k) {
+            s_write_idx = (hw_idx + VFLASH_AUDIO_SILENCE) & VFLASH_AUDIO_RING_MASK;
+            s_queued_samples = VFLASH_AUDIO_SILENCE;
+            for (uint32_t k = 0; k < VFLASH_AUDIO_SILENCE; ++k) {
                 uint32_t z = (hw_idx + k) & VFLASH_AUDIO_RING_MASK;
                 s_ring_left[z] = 0;
                 if (s_channels == 2) {
                     s_ring_right[z] = 0;
                 }
             }
-            clean_ring_range(hw_idx, 512u);
+            clean_ring_range(hw_idx, VFLASH_AUDIO_SILENCE);
         } else {
             s_queued_samples -= consumed;
         }
     }
 }
 
+// Source frames that fit in the ring after resampling.
+static uint32_t available_frames(void)
+{
+    if (s_queued_samples >= VFLASH_AUDIO_MAX_QUEUED) return 0;
+    return hw_to_source_frames(VFLASH_AUDIO_MAX_QUEUED - s_queued_samples);
+}
+
 uint32_t vflash_audio_get_queued_bytes(void)
 {
     vflash_audio_update();
-    return s_queued_samples * (uint32_t)s_channels * sizeof(int16_t);
+    return hw_to_source_frames(s_queued_samples) * (uint32_t)s_channels * sizeof(int16_t);
 }
 
 uint32_t vflash_audio_get_available_bytes(void)
 {
     vflash_audio_update();
-    uint32_t max_samples = VFLASH_AUDIO_RING_SAMPLES - 128u;
-    uint32_t avail_samples = (max_samples > s_queued_samples) ? (max_samples - s_queued_samples) : 0;
-    return avail_samples * (uint32_t)s_channels * sizeof(int16_t);
+    return available_frames() * (uint32_t)s_channels * sizeof(int16_t);
 }
 
 uint32_t vflash_audio_write(const void *samples, uint32_t num_bytes)
@@ -246,8 +274,7 @@ uint32_t vflash_audio_write(const void *samples, uint32_t num_bytes)
     uint32_t requested_frames = (s_channels == 2) ? (num_bytes >> 2) : (num_bytes >> 1);
     if (requested_frames == 0) return 0;
 
-    uint32_t max_samples = VFLASH_AUDIO_RING_SAMPLES - 128u;
-    uint32_t avail_frames = (max_samples > s_queued_samples) ? (max_samples - s_queued_samples) : 0;
+    uint32_t avail_frames = available_frames();
     uint32_t frames_to_write = (requested_frames < avail_frames) ? requested_frames : avail_frames;
     if (frames_to_write == 0) return 0;
 
@@ -255,50 +282,46 @@ uint32_t vflash_audio_write(const void *samples, uint32_t num_bytes)
     uint32_t start_w = s_write_idx;
     uint32_t w = start_w;
 
-    if (s_channels == 2) {
-        for (uint32_t i = 0; i < frames_to_write; ++i) {
-            s_ring_left[w] = *src++;
-            s_ring_right[w] = *src++;
+    for (uint32_t i = 0; i < frames_to_write; ++i) {
+        int32_t left = *src++;
+        int32_t right = (s_channels == 2) ? *src++ : left;
+        // Linear interpolation from the previous source frame to this one
+        while (s_resample_phase < 65536u) {
+            int32_t t = (int32_t)(s_resample_phase >> 2);
+            s_ring_left[w] = (int16_t)(s_resample_prev[0] +
+                                       (((left - s_resample_prev[0]) * t) >> 14));
+            if (s_channels == 2) {
+                s_ring_right[w] = (int16_t)(s_resample_prev[1] +
+                                            (((right - s_resample_prev[1]) * t) >> 14));
+            }
             w = (w + 1u) & VFLASH_AUDIO_RING_MASK;
+            s_resample_phase += s_resample_step;
         }
-    } else {
-        for (uint32_t i = 0; i < frames_to_write; ++i) {
-            s_ring_left[w] = *src++;
-            w = (w + 1u) & VFLASH_AUDIO_RING_MASK;
-        }
+        s_resample_phase -= 65536u;
+        s_resample_prev[0] = left;
+        s_resample_prev[1] = right;
     }
 
+    uint32_t hw_samples = (w - start_w) & VFLASH_AUDIO_RING_MASK;
     s_write_idx = w;
-    s_queued_samples += frames_to_write;
+    s_queued_samples += hw_samples;
     s_samples_written += frames_to_write;
     s_in_underrun = false;
 
     // Pre-zero buffer space ahead of write cursor so underruns play silence,
     // not stale looping audio from previous passes.
-    for (uint32_t k = 0; k < 512u; ++k) {
+    for (uint32_t k = 0; k < VFLASH_AUDIO_SILENCE; ++k) {
         uint32_t z = (w + k) & VFLASH_AUDIO_RING_MASK;
         s_ring_left[z] = 0;
         if (s_channels == 2) {
             s_ring_right[z] = 0;
         }
     }
-    clean_ring_range(start_w, frames_to_write + 512u);
+    clean_ring_range(start_w, hw_samples + VFLASH_AUDIO_SILENCE);
 
     // Start hardware voice DMA once prebuffer threshold is met
-    if (!s_hardware_started && !s_paused && s_queued_samples >= s_prebuffer_threshold) {
-        VOICE_REG(0, 0x00) = s_start_addr;
-        VOICE_REG(0, 0x04) = s_end_addr;
-        VOICE_REG(0, 0x08) = s_start_addr;
-        if (s_channels == 2) {
-            uint32_t right_start = (uint32_t)(uintptr_t)s_ring_right;
-            uint32_t right_end = right_start + (VFLASH_AUDIO_RING_SAMPLES << 1);
-            VOICE_REG(1, 0x00) = right_start;
-            VOICE_REG(1, 0x04) = right_end;
-            VOICE_REG(1, 0x08) = right_start;
-        }
-        s_last_hw_idx = 0;
-        SOUND_REG(0x1010) = (s_channels == 2) ? 0x03u : 0x01u;
-        s_hardware_started = true;
+    if (!s_hardware_started && !s_paused && prebuffer_ready()) {
+        start_hardware_voices();
     }
 
     return frames_to_write * frame_bytes;
@@ -328,16 +351,16 @@ void vflash_audio_pause(bool pause)
 {
     if (!s_active || s_paused == pause) return;
 
+    vflash_audio_update();
     s_paused = pause;
     if (s_paused) {
         // Key off hardware voices
-        SOUND_REG(0x1018) = (s_channels == 2) ? 0x03u : 0x01u;
+        SOUND_REG(0x1018) = VFLASH_AUDIO_VOICES;
         s_hardware_started = false;
     } else {
         // Resume key on if prebuffered
-        if (s_queued_samples >= s_prebuffer_threshold) {
-            SOUND_REG(0x1010) = (s_channels == 2) ? 0x03u : 0x01u;
-            s_hardware_started = true;
+        if (prebuffer_ready()) {
+            start_hardware_voices();
         }
     }
 }
@@ -347,11 +370,11 @@ void vflash_audio_get_stats(vflash_audio_stats_t *stats)
     if (!stats) return;
     vflash_audio_update();
 
-    stats->samples_played = s_samples_played;
+    stats->samples_played = (uint32_t)((s_hw_samples_played * s_resample_step) >> 16);
     stats->samples_written = s_samples_written;
     stats->underrun_count = s_underrun_count;
     stats->current_hw_addr = VOICE_REG(0, 0x28);
-    stats->queued_bytes = s_queued_samples * (uint32_t)s_channels * sizeof(int16_t);
+    stats->queued_bytes = vflash_audio_get_queued_bytes();
     stats->available_bytes = vflash_audio_get_available_bytes();
     stats->active = s_active;
     stats->paused = s_paused;
