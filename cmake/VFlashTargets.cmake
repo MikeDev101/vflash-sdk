@@ -17,6 +17,8 @@ function(vflash_add_program target script)
         "${VFLASH_SDK_DIR}/src/platform/video.c"
         "${VFLASH_SDK_DIR}/src/platform/input.c"
         "${VFLASH_SDK_DIR}/src/platform/audio.c"
+        "${VFLASH_SDK_DIR}/src/platform/card.c"
+        "${VFLASH_SDK_DIR}/src/platform/save.c"
         "${VFLASH_SDK_DIR}/src/graphics/draw.c"
         "${VFLASH_SDK_DIR}/src/graphics/font.c"
         "${VFLASH_SDK_DIR}/src/platform/loading.c"
