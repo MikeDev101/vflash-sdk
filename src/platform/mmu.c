@@ -85,6 +85,7 @@ vflash_mmu_result_t vflash_mmu_identity(void)
     for (uint32_t i=0x100;i<0x110;++i)
         vflash_mmu_map_section_ex(i<<20,i<<20,1,1,1);
     vflash_mmu_map_section_ex(0x90000000,0x90000000,1,0,0);
+    vflash_mmu_map_section_ex(0xA1000000,0xA1000000,1,0,0);
     vflash_mmu_map_section_ex(0xA8000000,0xA8000000,1,0,0);
     vflash_mmu_map_section_ex(0xB0000000,0xB0000000,1,0,0);
     vflash_mmu_map_section_ex(0xB8000000,0xB8000000,1,0,0);
@@ -105,7 +106,7 @@ vflash_mmu_result_t vflash_mmu_enable(void)
     if (!initialized || (state&0xFF)!=0xD3 || (c&0x3004)) return VFLASH_MMU_UNSUPPORTED;
     for (uint32_t i=0;i<4096;++i) {
         int mem=i<2 || (i>=0x100 && i<0x110);
-        int mmio=i==0x900 || i==0xA80 || i==0xB00 || i==0xB80 || i==0xC40;
+        int mmio=i==0x900 || i==0xA10 || i==0xA80 || i==0xB00 || i==0xB80 || i==0xC40;
         if (mem && (vflash_mmu_l1[i]&~0xCu)!=((i<<20)|0x412u)) return VFLASH_MMU_UNSUPPORTED;
         if (mmio && vflash_mmu_l1[i]!=((i<<20)|0x412u)) return VFLASH_MMU_UNSUPPORTED;
     }

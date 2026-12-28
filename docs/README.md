@@ -20,6 +20,7 @@ baseline.
 - [BOOT.BIN format and raw disc packaging](reference/boot-format.md)
 - [CPU framebuffer and video engine](reference/video.md)
 - [Animation, device timing and double buffering](reference/animation.md)
+- [Memory card and saves](reference/memory-card.md)
 - [Panic records, vectors and exception limitations](reference/panic.md)
 - [Printable ASCII font and atlas](reference/fonts.md)
 

@@ -48,6 +48,7 @@ DMA and MMIO rules:
 | 0x00000000–0x00200000 | C=1, B=0 | ROM/low vectors |
 | 0x10000000–0x11000000 | C=1, B=1 | SDRAM: firmware trampolines, code, tables, framebuffers, panic and stacks |
 | 0x90000000–0x90100000 | C=0, B=0 | Timer/PMU/UART0 peripheral window |
+| 0xA1000000–0xA1100000 | C=0, B=0 | SPI master window (memory card) |
 | 0xA8000000–0xA8100000 | C=0, B=0 | Zevio 2D/3D GPU peripheral window |
 | 0xB0000000–0xB0100000 | C=0, B=0 | Audio peripheral window |
 | 0xB8000000–0xB8100000 | C=0, B=0 | Video peripheral window |

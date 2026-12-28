@@ -4,11 +4,15 @@ All notable changes to the V.Flash SDK are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Memory card**: `vflash/card.h` reads and writes the 8 MB memory card, and `vflash/save.h` keeps named saves in its last 2 MB, away from retail games' files. An older version of each save is kept in case the newest is damaged or power is lost while writing. Tested in V.Dream 2.0 and FlashEm, not on a console. See [the memory card reference](docs/reference/memory-card.md).
+
 ### Fixed
 - **Sound in V.Dream 2.0**: Voices are now set up the way retail discs do it. V.Dream ignored the old setup, so nothing played and programs waiting for a sound to finish hung.
 - **Transparent pixels in V.Dream 2.0 and newer FlashEm**: Transparent pixels are written as `0x8000` instead of `0x0000`, which those emulators draw as opaque black.
 - **Colour buttons in V.Dream 2.0**: The UART receive interrupt is enabled at start (it stays masked in the CPU), because V.Dream sends button reports only then. Colour buttons are matched to their report bits at run time, since V.Dream numbers them differently from the controller.
 - **Audio ring**: Clearing ahead of the write position no longer wipes queued samples when the ring is nearly full. Mono sound now plays at full volume.
+- **Files with long extensions**: `vflash_fs_open()` finds names whose extension the disc image shortened, such as `project.json` (`PROJECT.JSO` on the disc).
 - **Stick**: Full left and up always report `-32768`; polled replies used to give `-32767`.
 
 ### Changed
