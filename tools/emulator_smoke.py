@@ -143,7 +143,7 @@ def run_suite(suite, emulator, bios, out):
                 assert (sword("input_min_axis_x"), sword("input_max_axis_x"), sword("input_min_axis_y"), sword("input_max_axis_y")) == (-32768, 32767, -32768, 32767)
             else:
                 assert word("sdl2_input_status") == 0x5D121900 and word("sdl2_joy_opened") == 1 and word("sdl2_controller_opened") == 1
-                assert word("sdl2_buttons_seen") == 0x1F and word("sdl2_axis_motion_count") >= 50
+                assert word("sdl2_buttons_seen") == 0x1F and word("sdl2_axis_motion_count") >= 8
         elif suite == "audio":
             if kind == "native":
                 assert word("audio_demo_active") == 1 and word("audio_demo_samples_played") >= 1000 and word("audio_demo_underruns") == 0

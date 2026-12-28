@@ -660,7 +660,7 @@ vflash_gpu_result_t vflash_renderer_create_target(vflash_renderer_t *r, vflash_t
         .cy = (int16_t)ay,
         .cw = (int16_t)width,
         .ch = (int16_t)height,
-        .rgb = 0
+        .rgb = (type == VFLASH_TEXTURE_OPAQUE) ? 0u : VFLASH_GPU_FILL_TRANSPARENT
     };
     res = submit_target_op(r, &op);
     if (res) {

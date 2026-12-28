@@ -207,3 +207,12 @@ For multi-view GPU demos (`gpu-tiled`, `gpu-frame`, `gpu-sprite`,
 runtime directory under `build/play-*`. See [the MMU reference](../reference/mmu.md),
 [the GPU HAL reference](../reference/gpu.md), and
 [the native GPU HAL contract](../reference/gpu-native-hal.md).
+
+## V.Dream
+
+V.Dream 2.0 refuses homebrew that is opened like a normal game, because the disc
+is not in its game list. Use **System > Run homebrew...**, or start it with:
+
+```sh
+vdream -homebrew path/to/homebrew.cue
+```
