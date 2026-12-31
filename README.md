@@ -1,9 +1,16 @@
+[![AI Assisted](https://www.aihonestybadge.com/badges/ai-assisted-small.svg)](https://www.aihonestybadge.com/ai-assisted-badge)
+
 # V.Tech V.Flash Experimental SDK
 
 A freestanding GNU Arm C/C++ and assembly SDK for the V.Tech V.Flash / V.Smile
 Pro. Homebrew boots through the original firmware in FlashEm and targets the
 ARM926EJ-S CPU and Zevio 2D/3D hardware. Evaluation targets the pinned
 emulator; physical hardware is currently untested.
+
+> [!NOTE]
+> # Help wanted! 
+> This SDK was built with the aid of AI assistance, but we haven't gotten this to work on real hardware yet.
+> If you have a V.Flash sitting around, we would really appreciate if you gave it a try and share some feedback!
 
 ## Features
 
